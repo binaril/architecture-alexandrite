@@ -1,0 +1,35 @@
+﻿@startuml
+    Note over Operator, Invalidation: 1. Первый запрос (Cache MISS)
+    Operator->>MES_API: GET /orders?userId=123
+    MES_API->>Redis: GET orders:user123
+    Redis->>MES_API: NULL
+    MES_API->>MES_DB: SELECT * FROM orders WHERE user_id=123
+    MES_DB->>MES_API: [Order1, Order2]
+    MES_API->>Redis: SETEX orders:user123 300 [data]
+    Redis->>MES_API: OK
+    MES_API->>Operator: 200 OK [Order1, Order2]
+
+    Note over Operator, Invalidation: 2. Повторный запрос (Cache HIT)
+    Operator->>MES_API: GET /orders?userId=123
+    MES_API->>Redis: GET orders:user123
+    Redis->>MES_API: [Order1, Order2]
+    MES_API->>Operator: 200 OK [Order1, Order2]
+
+    Note over Operator, Invalidation: 3. Event-driven инвалидация
+    MES_API->>MES_DB: UPDATE orders SET status='completed' WHERE id=1
+    MES_DB->>MES_API: OK
+    MES_API->>RabbitMQ: Publish order.updated:1
+    RabbitMQ->>Invalidation: Consume event
+    Invalidation->>Redis: DEL orders:user123
+    Redis->>Invalidation: OK
+
+    Note over Operator, Invalidation: 4. Запрос после инвалидации (Cache MISS)
+    Operator->>MES_API: GET /orders?userId=123
+    MES_API->>Redis: GET orders:user123
+    Redis->>MES_API: NULL
+    MES_API->>MES_DB: SELECT * FROM orders...
+    MES_DB->>MES_API: [Order1(completed), Order2]
+    MES_API->>Redis: SETEX orders:user123 300 [updated]
+    MES_API->>Operator: 200 OK [updated orders]
+
+@enduml
